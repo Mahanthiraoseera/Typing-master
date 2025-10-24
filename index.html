@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>Typing Practice</title>
+		<style>
+			:root{
+				--bg:#071026;
+				--card:#071428;
+				--muted:#9fb0c8;
+				--accent:#38bdf8; /* cyan */
+				--current:#facc15; /* yellow */
+				--correct:#16a34a; /* green */
+				--wrong:#ef4444; /* red */
+				--glass: rgba(255,255,255,0.03);
+			}
+			html,body{height:100%}
+            .timerInput{
+                width: 80px !important;
+            }
+			body{font-family:Segoe UI,Roboto,Arial,system-ui,monospace;background:linear-gradient(180deg,var(--bg),#02111b);color:#eaf4ff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px}
+			.container{width:100%;max-width:980px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border:1px solid var(--glass);padding:22px;border-radius:12px;box-shadow:0 10px 40px rgba(2,8,23,0.7)}
+			h1{margin:0 0 12px 0;font-size:24px}
+			.controls{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;align-items:end}
+			label{font-size:25px;color:var(--muted);display:block;margin-bottom:6px}
+			input[type=text], input[type=number]{background:transparent;border:1px solid #FFF;padding:10px;border-radius:8px;color:inherit;width:480px}
+			button{background:var(--accent);color:#042;border:none;padding:10px 14px;border-radius:10px;cursor:pointer;font-weight:600}
+			button.secondary{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted)}
+			.stage{display:flex;gap:16px}
+			.left{flex:1;min-width:380px}
+			.target{background:#001426;padding:16px;border-radius:10px;height:240px;overflow:auto;border:1px solid rgba(255,255,255,0.03);font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,monospace;font-size:28px;line-height:1.6}
+			.target:focus{outline:3px solid #ff0000;box-shadow:0 4px 18px rgba(56,189,248,0.06)}
+			.target .char{padding:0 1px}
+			.target .current{background:rgba(250,204,21,0.12);border-bottom:3px solid var(--current);border-radius:2px}
+			.target .correct{color:var(--correct);font-weight:600}
+			.target .wrong{color:var(--wrong);font-weight:700}
+			.stats{width:320px;min-width:240px}
+			.stat{background:rgba(255,255,255,0.02);padding:12px;border-radius:10px;margin-bottom:8px}
+			table{width:100%;border-collapse:collapse}
+			table td{padding:6px 4px;font-size:20px}
+			.small{font-size:20px;color:var(--muted)}
+			footer{margin-top:12px;font-size:20px;color:var(--muted)}
+			@media(max-width:880px){.stage{flex-direction:column}.stats{width:100%}}
+		</style>
+</head>
+<body>
+	<div class="container">
+		<h1>Typing Practice</h1>
+		<div class="controls">
+			<div>
+				<label for="keys">Keys to practice (characters, e.g. asdf jkl;  or letters):</label><br />
+				<input id="keys" type="text" placeholder="e.g. asdf jkl; or abcdef" value="asdf jkl;" />
+			</div>
+			<div>
+				<label for="minutes">Time (minutes):</label><br />
+				<input id="minutes" class="timerInput" type="number" min="1" step="1" value="1" />
+			</div>
+			<div style="display:flex;align-items:end;gap:8px">
+				<button id="startBtn">Start</button>
+				<button id="resetBtn" class="secondary">Reset</button>
+			</div>
+		</div>
+
+		<div class="stage">
+			<div class="left">
+				<div class="small">Time left: <span id="timeLeft">0:00</span></div>
+				<div id="target" class="target" tabindex="0" aria-label="Target text for typing"></div>
+				<div style="height:12px"></div>
+				<div class="small">Type into the page (focus the target area or press Start to auto-focus). Mistakes are shown inline.</div>
+			</div>
+
+			<div class="stats">
+				<div class="stat"><strong>Live stats</strong>
+					<div class="small">Elapsed: <span id="elapsed">0.0s</span></div>
+					<div class="small">Typed chars: <span id="typedCount">0</span></div>
+					<div class="small">Correct chars: <span id="correctCount">0</span></div>
+					<div class="small">WPM: <span id="wpm">0</span></div>
+					<div class="small">Overall accuracy: <span id="accuracy">100%</span></div>
+				</div>
+
+				<div class="stat">
+					<strong>Per-letter accuracy</strong>
+					<div style="max-height:300px;overflow:auto;margin-top:8px">
+						<table id="letterTable"><tbody></tbody></table>
+					</div>
+				</div>
+			</div>
+		</div>
+
+		<footer>
+			<div class="small">How it works: the app generates a paragraph made from your chosen characters and runs for the time you select. WPM = (correct characters / 5) / minutes elapsed. Per-letter accuracy counts how often each expected character was typed correctly.</div>
+		</footer>
+	</div>
+
+	<script>
+		// Contract:
+		// - Inputs: keys (string of characters), minutes (number)
+		// - Output: generated target text, timer, WPM, overall and per-letter accuracy
+		// - Error modes: invalid keys or non-positive minutes handled by simple validation
+
+		const keysEl = document.getElementById('keys');
+		const minutesEl = document.getElementById('minutes');
+		const startBtn = document.getElementById('startBtn');
+		const resetBtn = document.getElementById('resetBtn');
+		const targetEl = document.getElementById('target');
+		const timeLeftEl = document.getElementById('timeLeft');
+		const typedCountEl = document.getElementById('typedCount');
+		const correctCountEl = document.getElementById('correctCount');
+		const wpmEl = document.getElementById('wpm');
+		const accuracyEl = document.getElementById('accuracy');
+		const elapsedEl = document.getElementById('elapsed');
+		const letterTableBody = document.querySelector('#letterTable tbody');
+
+		let timer = null;
+		let startTime = null;
+		let totalDuration = 0; // seconds
+		let targetText = '';
+		let position = 0;
+		let typedCount = 0;
+		let correctCount = 0;
+		let perLetter = {}; // {char: {expected: N, correct: M}}
+		let running = false;
+		let sessionReady = false; // prepared (target generated) but timer not started until first keystroke
+
+			function sanitizeKeys(s){
+				// Collapse whitespace; keep single space if included so user can practice the space key
+				if(!s) return '';
+				return s.replace(/\s+/g, ' ').trim();
+			}
+
+			function generateText(keys, minutes){
+				// Generate a stream of characters composed from keys, with spaces randomly to make words.
+				// Collapse multiple spaces at the end to ensure single spacing.
+				const chars = keys.split('').filter(c => c.length>0);
+				if(chars.length===0) return '';
+				const seconds = Math.max(10, Math.floor(minutes*60));
+				// target length: assume ~10 chars/sec
+				const targetLen = Math.max(300, seconds * 10);
+				let out = '';
+				while(out.length < targetLen){
+					const wlen = Math.floor(Math.random()*7)+1; // 1..7
+					for(let i=0;i<wlen;i++){
+						out += chars[Math.floor(Math.random()*chars.length)];
+					}
+					if(Math.random()<0.12) out += ',';
+					out += ' ';
+				}
+				// replace multiple whitespace with a single space and trim
+				return out.replace(/\s+/g,' ').trim();
+			}
+
+			function resetState(){
+			clearInterval(timer);
+			timer = null;
+			startTime = null;
+			totalDuration = 0;
+			targetText = '';
+			position = 0;
+			typedCount = 0;
+			correctCount = 0;
+			perLetter = {};
+				running = false;
+				sessionReady = false;
+			targetEl.innerHTML = '';
+			timeLeftEl.textContent = '0:00';
+			typedCountEl.textContent = '0';
+			correctCountEl.textContent = '0';
+			wpmEl.textContent = '0';
+			accuracyEl.textContent = '100%';
+			elapsedEl.textContent = '0.0s';
+			letterTableBody.innerHTML = '';
+		}
+
+		function renderTarget(){
+			// show target text with spans
+			targetEl.innerHTML = '';
+			for(let i=0;i<targetText.length;i++){
+				const span = document.createElement('span');
+				span.textContent = targetText[i];
+				span.className = 'char';
+				if(i < position) span.classList.add('correct');
+				if(i === position) span.classList.add('current');
+				targetEl.appendChild(span);
+			}
+		}
+
+		function updateStats(){
+			typedCountEl.textContent = typedCount;
+			correctCountEl.textContent = correctCount;
+			const elapsed = Math.max(0.001, (Date.now() - startTime)/1000);
+			elapsedEl.textContent = elapsed.toFixed(1) + 's';
+			const minutes = elapsed/60;
+			const wpm = minutes > 0 ? Math.round((correctCount/5)/minutes) : 0;
+			wpmEl.textContent = wpm;
+			const overallAcc = typedCount>0 ? Math.round((correctCount/typedCount)*100) : 100;
+			accuracyEl.textContent = overallAcc + '%';
+			renderLetterTable();
+		}
+
+		function renderLetterTable(){
+			letterTableBody.innerHTML = '';
+			const keys = Object.keys(perLetter).sort();
+			for(const k of keys){
+				const {expected, correct} = perLetter[k];
+				const tr = document.createElement('tr');
+				const td1 = document.createElement('td'); td1.textContent = JSON.stringify(k);
+				const td2 = document.createElement('td'); td2.textContent = expected;
+				const td3 = document.createElement('td'); td3.textContent = correct;
+				const pct = expected>0 ? Math.round((correct/expected)*100) : 100;
+				const td4 = document.createElement('td'); td4.textContent = pct + '%';
+				tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tr.appendChild(td4);
+				letterTableBody.appendChild(tr);
+			}
+		}
+
+			// Generate text and prepare session when Start is clicked. Timer starts on first keystroke.
+			function start(){
+				const keys = sanitizeKeys(keysEl.value);
+				const minutes = parseFloat(minutesEl.value);
+				if(!keys){
+					alert('Please enter one or more characters in the Keys field.');
+					return;
+				}
+				if(!(minutes>0)){
+					alert('Please enter a positive time in minutes.');
+					return;
+				}
+				resetState();
+				targetText = generateText(keys, minutes);
+				totalDuration = Math.max(1, Math.floor(minutes*60));
+				position = 0;
+				renderTarget();
+				// init perLetter expected counts from target (pre-count)
+				for(const ch of targetText){
+					if(!perLetter[ch]) perLetter[ch] = {expected:0, correct:0};
+					perLetter[ch].expected++;
+				}
+				renderLetterTable();
+				// Enable typing and focus the target area
+				sessionReady = true;
+				running = false;
+				targetEl.focus();
+				// Show a hint that typing can begin
+				alert('Text generated! Start typing to begin the timer.');
+			}
+
+			function beginTimer(){
+				if(running) return;
+				running = true;
+				startTime = Date.now();
+				timer = setInterval(()=>{
+					const elapsed = Math.floor((Date.now()-startTime)/1000);
+					const remaining = Math.max(0, totalDuration - elapsed);
+					const mins = Math.floor(remaining/60);
+					const secs = remaining % 60;
+					timeLeftEl.textContent = mins + ':' + String(secs).padStart(2,'0');
+					updateStats();
+					if(remaining<=0){
+						stop();
+					}
+				}, 200);
+			}
+
+		function stop(){
+			running = false;
+			clearInterval(timer);
+			timer = null;
+			updateStats();
+			// final render: mark rest as not-typed (no extra action)
+			// Optionally focus a result area
+			alert('Time is up! See your results on the right.');
+		}
+
+		// Handle typing
+			window.addEventListener('keydown', (ev)=>{
+				// Only process keys if session is ready (text generated via Start button)
+				if(!sessionReady) return;
+
+				// ignore control keys except Backspace
+				if(ev.key.length>1 && ev.key !== 'Backspace') return;
+				ev.preventDefault();
+
+				// Start timer on first keystroke
+				if(!running && ev.key.length===1){
+					beginTimer();
+				}
+
+				// Backspace handling: move back one position and adjust typed count (simplified)
+				if(ev.key === 'Backspace'){
+					if(position>0){
+						position--;
+						typedCount = Math.max(0, typedCount-1);
+						// For correctness counts, we won't attempt to reconstruct exact prior state here.
+					}
+					renderTarget();
+					updateStats();
+					return;
+				}
+
+				// Only process printable single characters
+				if(ev.key.length!==1) return;
+				const key = ev.key;
+				if(position >= targetText.length) return; // nothing expected
+				typedCount++;
+				const expected = targetText[position];
+				if(key === expected){
+					correctCount++;
+					perLetter[expected].correct = (perLetter[expected].correct || 0) + 1;
+				}
+				const span = targetEl.children[position];
+				if(span){
+					span.classList.remove('current');
+					if(key === expected){
+						span.classList.add('correct');
+					} else {
+						span.classList.add('wrong');
+					}
+				}
+				position++;
+				if(position < targetText.length){
+					const next = targetEl.children[position];
+					if(next) next.classList.add('current');
+				}
+				updateStats();
+			});
+
+			startBtn.addEventListener('click', ()=>{
+				if(running){
+					if(!confirm('A session is running — restart?')) return;
+					resetState();
+				}
+				start(); // prepare session; timer will start on first keystroke
+			});
+
+		resetBtn.addEventListener('click', ()=>{
+			if(running && !confirm('Stop current session and reset?')) return;
+			resetState();
+		});
+
+		// initial reset
+		resetState();
+	</script>
+</body>
+</html>
